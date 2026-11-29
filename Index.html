@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manual PDF editor</title>
+<style>
+  :root{--ink:#19213a;--mute:#6b7590;--line:#dde1ea;--bg:#eceef3;--panel:#fff;--hover:#f1f3f9;--acc:#2f5bff;--accbg:#e8edff;--onacc:#fff;--shadow:0 6px 28px #19213a38;color-scheme:light}
+  @media (prefers-color-scheme:dark){:root{--ink:#e8ebf3;--mute:#98a1bb;--line:#2c3241;--bg:#12151c;--panel:#1c202b;--hover:#262b39;--acc:#8aa3ff;--accbg:#27315a;--onacc:#0e1430;--shadow:0 6px 28px #000a;color-scheme:dark}}
+  [hidden]{display:none!important}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{display:flex;flex-direction:column;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg)}
+  svg{flex:none}
+  button,select,input[type=number]{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:background .12s,border-color .12s}
+  button:hover:not(:disabled),select:hover{background:var(--hover)}
+  button:disabled{opacity:.35;cursor:default}
+  button.primary{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:600}
+  button.primary:hover:not(:disabled){background:var(--acc);filter:brightness(1.08)}
+  button.ghost{border-color:transparent;background:transparent;padding:6px 8px}
+  button.ghost:hover:not(:disabled){background:var(--hover)}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+  input[type=number]{width:62px;cursor:text}
+  input[type=color]{width:30px;height:30px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--panel);cursor:pointer}
+  label{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:13px}
+
+  header{display:flex;align-items:center;gap:6px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .brand{font-weight:700;font-size:15px;letter-spacing:-.01em}
+  #fname{color:var(--mute);max-width:30vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:6px;padding-left:12px;border-left:1px solid var(--line)}
+  .sp{flex:1}
+  .sep{width:1px;height:22px;background:var(--line);margin:0 6px}
+  body:not(.loaded) .needs{display:none}
+
+  /* Contextual options bar: only shown when the current tool or selection needs it */
+  #props{display:none;gap:8px 18px;align-items:center;flex-wrap:wrap;padding:6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  #props.show{display:flex}
+  #props>div{display:flex;align-items:center;gap:8px}
+
+  #main{flex:1;display:none;min-height:0}
+  body.loaded #main{display:flex} body.loaded #empty{display:none}
+  #rail{width:74px;padding:8px 6px;display:flex;flex-direction:column;gap:2px;background:var(--panel);border-right:1px solid var(--line)}
+  #rail button{width:100%;flex-direction:column;gap:3px;padding:9px 2px;font-size:11px;color:var(--mute);border-color:transparent;background:transparent}
+  #rail button:hover{background:var(--hover);color:var(--ink)}
+  #rail button.on{background:var(--accbg);color:var(--acc);font-weight:600}
+  #rail hr{width:70%;border:0;border-top:1px solid var(--line);margin:6px auto}
+  #thumbs{width:128px;overflow:auto;padding:12px 10px;background:var(--bg);border-right:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
+  .th{cursor:pointer;text-align:center;font-size:12px;color:var(--mute)}
+  .th canvas{display:block;margin:0 auto 4px;max-width:100%;border-radius:3px;box-shadow:0 0 0 2px transparent,0 1px 5px #0004;transition:box-shadow .12s}
+  .th:hover canvas{box-shadow:0 0 0 2px var(--line),0 1px 5px #0004}
+  .th.on canvas{box-shadow:0 0 0 2px var(--acc),0 1px 5px #0004} .th.on{color:var(--acc);font-weight:600}
+  .wrap{position:relative;flex:1;min-width:0}
+  #stage{position:absolute;inset:0;overflow:auto;display:flex;padding:28px 28px 84px}
+  #page{position:relative;margin:auto;background:#fff;box-shadow:var(--shadow);flex:none}
+  #pdf{display:block}
+  #page .canvas-container{position:absolute!important;left:0;top:0}
+  /* Clickable boxes over existing text (only in "Edit text" mode) */
+  #tl{position:absolute;inset:0;z-index:5;display:none}
+  #page.edit #tl{display:block}
+  .tb{position:absolute;border:1px dashed var(--acc);background:#2f5bff1c;border-radius:2px;cursor:text}
+  .tb:hover{background:#2f5bff55}
+  /* Floating page + zoom controls */
+  #nav{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px 6px;background:var(--panel);border:1px solid var(--line);border-radius:999px;box-shadow:var(--shadow);z-index:10;white-space:nowrap}
+  #nav button{border-radius:999px} #nav span{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+  #nav i{width:1px;height:18px;background:var(--line);margin:0 6px}
+  #status{padding:5px 14px;font-size:12px;color:var(--mute);background:var(--panel);border-top:1px solid var(--line)}
+  body:not(.loaded) #status{display:none}
+
+  #empty{flex:1;display:grid;place-items:center;padding:24px}
+  #drop{max-width:480px;width:100%;padding:52px 32px;text-align:center;border:2px dashed var(--line);border-radius:18px;background:var(--panel);cursor:pointer;transition:border-color .15s,background .15s}
+  #drop:hover,#drop.over{border-color:var(--acc);background:var(--accbg)}
+  #drop svg{color:var(--acc);margin-bottom:10px}
+  #drop h2{margin:0 0 6px;font-size:22px;letter-spacing:-.01em} #drop p{margin:0 0 18px;color:var(--mute)}
+  #drop small{display:block;margin-top:18px;color:var(--mute)}
+  #dz{position:fixed;inset:12px;display:none;place-items:center;border:3px dashed var(--acc);border-radius:18px;background:#2f5bff26;color:var(--acc);font-size:20px;font-weight:600;z-index:40;pointer-events:none}
+  body.drag #dz{display:grid}
+  input[type=range]{accent-color:var(--acc);width:110px}
+  .modal{position:fixed;inset:0;background:#10142099;display:grid;place-items:center;z-index:45}
+  .modal>div{width:min(500px,92vw);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+  .modal h3{margin:0;font-size:17px} .modal p{margin:0;color:var(--mute);font-size:13px}
+  .modal .row{display:flex;gap:8px}
+  .modal input[type=text]{flex:1;min-width:0;font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+  #busy{position:fixed;inset:0;background:#10142099;display:none;place-items:center;z-index:50;color:#fff}
+  #busy.show{display:grid}
+  #busy div{background:#19213a;padding:18px 26px;border-radius:12px;display:flex;gap:12px;align-items:center}
+  .spin{width:18px;height:18px;border:3px solid #fff5;border-top-color:#fff;border-radius:50%;animation:s .8s linear infinite}
+  @keyframes s{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}*{transition:none!important}}
+  @media (max-width:700px){#thumbs{display:none}#rail{width:54px}#rail button span{display:none}#fname,.brand{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Manual PDF editor</span><span id="fname" class="needs"></span>
+  <span class="sp"></span>
+  <span class="needs" style="display:flex;gap:2px;align-items:center">
+    <button id="undo" class="ghost" data-ic="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+    <button id="redo" class="ghost" data-ic="redo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled></button>
+    <button id="del" class="ghost" data-ic="del" title="Delete selected (Del)" aria-label="Delete selected"></button>
+    <span class="sep"></span>
+  </span>
+  <button id="open" data-ic="open">Open PDF</button>
+  <button id="export" class="primary needs" data-ic="export" disabled>Export PDF</button>
+  <input id="file" type="file" accept="application/pdf" hidden>
+  <input id="imgIn" type="file" accept="image/*" hidden>
+</header>
+
+<div id="props">
+  <div id="textProps">
+    <select id="ff" title="Font"><option>Helvetica</option><option>Times New Roman</option><option>Courier New</option></select>
+    <input id="fs" type="number" min="4" max="200" value="14" title="Font size">
+    <input id="col" type="color" value="#000000" title="Text color">
+    <label><input id="bold" type="checkbox"> Bold</label>
+    <select id="al" title="Alignment"><option value="left">Align left</option><option value="center">Align center</option><option value="right">Align right</option></select>
+  </div>
+  <div id="maskProps">
+    <label>Mask color <input id="mask" type="color" value="#ffffff" title="Whiteout color"></label>
+    <button id="pick" title="Pick the page background color" hidden>Pick from page</button>
+  </div>
+  <div id="imgProps" hidden>
+    <button id="rmai" class="primary" data-ic="wand" title="AI cut-out of the main subject (needs internet, first use downloads a model)">Remove background (AI)</button>
+    <button id="rmbg" title="Instant: clears colors matching the image corners">Quick remove</button>
+    <label>Strength <input id="tol" type="range" min="5" max="80" value="30"></label>
+    <label>Strength applies to Quick remove (plain backgrounds). Undo to retry.</label>
+  </div>
+</div>
+
+<div id="empty">
+  <div id="drop" tabindex="0" role="button">
+    <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5M12 17v-6M9.500 13.500L12 11l2.500 2.500"/></svg>
+    <h2>Drop a PDF here</h2>
+    <p>Edit text, white-out areas and place images. Your file never leaves this browser.</p>
+    <button class="primary" type="button">Choose a PDF</button>
+    <small>Shortcuts: V select, E edit text, T add text, W whiteout</small>
+  </div>
+</div>
+
+<div id="main">
+  <nav id="rail" aria-label="Tools">
+    <button data-tool="select" data-ic="select" title="Select and move (V)"><span>Select</span></button>
+    <button data-tool="edit" data-ic="edit" title="Click existing text to replace it (E)"><span>Edit text</span></button>
+    <button data-tool="text" data-ic="text" title="Add a text box (T)"><span>Add text</span></button>
+    <hr>
+    <button data-tool="mask" data-ic="mask" title="Drag to white-out an area (W)"><span>Whiteout</span></button>
+    <button id="addImg" data-ic="image" title="Place a PNG or JPG"><span>Add image</span></button>
+    <button id="webImg" data-ic="globe" title="Find an image on the web"><span>Web image</span></button>
+    <button id="rmbgRail" data-ic="wand" title="Remove the background of the selected image"><span>Remove BG</span></button>
+    <button data-tool="replace" data-ic="replace" title="Drag over an old image, then pick the new one"><span>Replace</span></button>
+  </nav>
+  <aside id="thumbs" aria-label="Pages"></aside>
+  <div class="wrap">
+    <div id="stage"><div id="page"><canvas id="pdf"></canvas><canvas id="fab"></canvas><div id="tl"></div></div></div>
+    <div id="nav">
+      <button id="prev" class="ghost" aria-label="Previous page">&lsaquo;</button><span id="pg">1 / 1</span><button id="next" class="ghost" aria-label="Next page">&rsaquo;</button>
+      <i></i>
+      <button id="zo" class="ghost" aria-label="Zoom out">&minus;</button><span id="zl">100%</span><button id="zi" class="ghost" aria-label="Zoom in">+</button>
+      <button id="fit" class="ghost">Fit width</button>
+    </div>
+  </div>
+</div>
+<div id="status"><span id="hint"></span></div>
+<div id="web" class="modal" hidden>
+  <div role="dialog" aria-label="Add image from the web">
+    <h3>Add an image from the web</h3>
+    <div class="row"><input id="q" type="text" placeholder="Search Google Images, e.g. company logo"><button id="gsearch" class="primary">Search Google</button></div>
+    <p>Google opens in a new tab. Right-click the image you like, choose <b>Copy image</b>, come back here and press <b>Ctrl+V</b>. You can also drag the image into this window.</p>
+    <div class="row"><input id="url" type="text" placeholder="Or paste an image link (https://…)"><button id="urlAdd">Add</button></div>
+    <div class="row"><button id="webClose" style="margin-left:auto">Close</button></div>
+  </div>
+</div>
+<div id="dz">Drop a PDF or an image</div>
+<div id="busy"><div><span class="spin"></span><span id="busyMsg">Working…</span></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/fabric.js/5.3.1/fabric.min.js"></script>
+<script>
+/* ==========================================================================
+   Manual PDF editor
+   - pdf.js renders the page and gives us text positions.
+   - Fabric.js is a transparent canvas on top holding the edits. All objects
+     use PDF points as units; zoom is applied with canvas.setZoom().
+   - pdf-lib writes the edits into a copy of the original PDF on export.
+   ========================================================================== */
+const $ = s => document.querySelector(s);
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+/* ---------- State ---------- */
+const S = {
+  bytes: null, pdf: null, name: 'document.pdf',
+  n: 0, page: 1, cur: 0, zoom: 1, tool: 'select',
+  size: {},          // page -> [width, height] in points
+  saved: {},         // page -> Fabric JSON of that page's edits
+  hist: [], hi: -1,  // undo stack for the current page
+  lock: false,       // true = ignore Fabric events (loading / batch changes)
+  pendingRect: null, // area chosen by "Replace image"
+  used: new Set(),   // text boxes already converted to edits
+  task: null
+};
+
+/* ---------- Fabric canvas ---------- */
+fabric.Object.prototype.set({transparentCorners: false, cornerColor: '#2f5bff', cornerStyle: 'circle',
+  cornerSize: 10, borderColor: '#2f5bff'});
+const fc = new fabric.Canvas('fab', {preserveObjectStacking: true});
+
+/* ---------- Small helpers ---------- */
+function busy(msg) { $('#busyMsg').textContent = msg || ''; $('#busy').classList.toggle('show', !!msg); }
+const hex = h => { const n = parseInt(h.slice(1), 16); return PDFLib.rgb((n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255); };
+
+/* ==========================================================================
+   1. Open + render
+   ========================================================================== */
+async function openPDF(file) {
+  if (!file || file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) { alert('Please choose a PDF file.'); return; }
+  busy('Loading PDF…');
+  try {
+    S.bytes = new Uint8Array(await file.arrayBuffer());
+    S.pdf = await pdfjsLib.getDocument({data: S.bytes.slice()}).promise; // slice: pdf.js detaches its buffer
+    Object.assign(S, {name: file.name, n: S.pdf.numPages, saved: {}, size: {}, cur: 0, used: new Set()});
+    fc.clear();
+    document.body.classList.add('loaded'); $('#fname').textContent = file.name;
+    $('#export').disabled = false;
+    buildThumbs(S.pdf);                 // runs in the background
+    await goPage(1);
+    await fitWidth();
+  } catch (err) {
+    console.error(err); alert('Could not open this PDF: ' + err.message);
+  }
+  busy();
+}
+
+async function renderPage() {
+  const page = await S.pdf.getPage(S.page);
+  const v1 = page.getViewport({scale: 1}), Z = S.zoom, dpr = window.devicePixelRatio || 1;
+  const v = page.getViewport({scale: Z * dpr});
+  S.size[S.page] = [v1.width, v1.height];
+  const c = $('#pdf'); c.width = v.width; c.height = v.height;
+  c.style.width = v1.width * Z + 'px'; c.style.height = v1.height * Z + 'px';
+  $('#page').style.width = v1.width * Z + 'px'; $('#page').style.height = v1.height * Z + 'px';
+  if (S.task) S.task.cancel();
+  S.task = page.render({canvasContext: c.getContext('2d'), viewport: v});
+  try { await S.task.promise; } catch (e) { if (e.name !== 'RenderingCancelledException') throw e; return; }
+  fc.setDimensions({width: v1.width * Z, height: v1.height * Z});
+  fc.setZoom(Z);
+  $('#zl').textContent = Math.round(Z * 100) + '%';
+  await buildTextLayer(page, v1);
+}
+
+/* Clickable boxes over each text run, used by the "Edit text" tool */
+async function buildTextLayer(page, v1) {
+  const L = $('#tl'), Z = S.zoom; L.innerHTML = '';
+  const tc = await page.getTextContent();
+  for (const it of tc.items) {
+    if (!it.str.trim()) continue;
+    const m = pdfjsLib.Util.transform(v1.transform, it.transform);  // to top-left coordinates
+    const fs = Math.hypot(m[2], m[3]);
+    const b = {x: m[4], y: m[5] - fs * 0.85, w: it.width, h: fs * 1.15, fs};
+    const key = `${S.page}:${b.x | 0}:${b.y | 0}`;
+    if (S.used.has(key)) continue;
+    const d = document.createElement('div'); d.className = 'tb';
+    d.style.cssText = `left:${b.x * Z}px;top:${b.y * Z}px;width:${b.w * Z}px;height:${b.h * Z}px`;
+    d.onclick = () => { S.used.add(key); d.remove(); editExisting(it.str, b); };
+    L.appendChild(d);
+  }
+}
+
+async function buildThumbs(doc) {
+  const T = $('#thumbs'); T.innerHTML = '';
+  for (let i = 1; i <= S.n; i++) {
+    const d = document.createElement('div'); d.className = 'th';
+    d.innerHTML = `<canvas></canvas>${i}`; d.onclick = () => goPage(i); T.appendChild(d);
+  }
+  for (let i = 1; i <= S.n && S.pdf === doc; i++) {
+    const pg = await doc.getPage(i), v = pg.getViewport({scale: 0.22}), c = T.children[i - 1].firstChild;
+    c.width = v.width; c.height = v.height;
+    await pg.render({canvasContext: c.getContext('2d'), viewport: v}).promise;
+  }
+}
+
+/* Switch page: store edits of the old page, render the new one, restore its edits */
+async function goPage(p) {
+  if (p < 1 || p > S.n) return;
+  fc.discardActiveObject();
+  if (S.cur) S.saved[S.cur] = fc.toJSON();
+  S.cur = S.page = p;
+  await renderPage();
+  S.lock = true;
+  await new Promise(r => fc.loadFromJSON(S.saved[p] || {objects: []}, r));
+  S.lock = false;
+  fc.setZoom(S.zoom);
+  resetHistory(); applyTool();
+  $('#pg').textContent = `${p} / ${S.n}`;
+  [...$('#thumbs').children].forEach((t, i) => t.classList.toggle('on', i === p - 1));
+}
+
+async function setZoom(z) {
+  S.zoom = Math.min(4, Math.max(0.25, z));
+  fc.discardActiveObject();
+  await renderPage();
+}
+async function fitWidth() {
+  const w = S.size[S.page][0];
+  await setZoom(($('#stage').clientWidth - 56) / w);
+}
+
+/* ==========================================================================
+   2. Tools
+   ========================================================================== */
+const HINTS = {
+  select: 'Click an item to move, resize or rotate it. Double-click a text box to edit it.',
+  edit: 'Click any text on the page to replace it.',
+  text: 'Click anywhere on the page to add a text box.',
+  mask: 'Drag over anything you want to hide. Match the mask color to the page background.',
+  replace: 'Drag over the old image, then choose the new image.'
+};
+function updProps() {
+  const o = fc.getActiveObject(), txt = o && o.type === 'textbox', img = o && o.type === 'image';
+  $('#props').classList.toggle('show', txt || img || S.tool !== 'select');
+  $('#imgProps').hidden = !img;
+  $('#textProps').hidden = !(txt || S.tool === 'text' || S.tool === 'edit');
+  $('#maskProps').hidden = !['mask', 'edit', 'replace'].includes(S.tool);
+}
+function setTool(t) {
+  S.tool = t;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
+  $('#page').classList.toggle('edit', t === 'edit');
+  $('#hint').textContent = HINTS[t];
+  fc.discardActiveObject();
+  applyTool(); updProps();
+}
+/* In every tool except Select, existing objects ignore the mouse so we can draw over them */
+function applyTool() {
+  const sel = S.tool === 'select';
+  fc.selection = sel;
+  fc.defaultCursor = sel ? 'default' : 'crosshair';
+  fc.forEachObject(o => { o.selectable =
